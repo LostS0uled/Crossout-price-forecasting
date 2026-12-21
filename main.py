@@ -19,17 +19,15 @@ HEADERS = {
 }
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, 'crossout_model_6h_v3.joblib')
+MODEL_PATH = os.path.join(BASE_DIR, 'crossout_model_multi_v4.joblib')
 JOURNAL_PATH = os.path.join(BASE_DIR, 'predictions_journal.csv')
 
 
 def run_live_cycle():
-  print('1. Загружаем 6-часовые модели (Sell + Buy)...')
+  print('1. Загружаем мультигоризонтные модели (6ч, 3д, 7д)...')
   bundle = joblib.load(MODEL_PATH)
-  model_sell = bundle['model_sell']
-  model_buy = bundle['model_buy']
+  models = bundle['models']
   features = bundle['features']
-  horizon_hours = bundle.get('horizon_hours', 6)
 
   print('2. Получаем актуальный список предметов...')
   html = requests.get(
@@ -54,7 +52,7 @@ def run_live_cycle():
 
   all_ids = list(target_items.keys())
 
-  print('3. Скачиваем последние 8 дней с шагом 6ч (для лагов и фильтра стакана)...')
+  print('3. Скачиваем последние 8 дней с шагом 6ч...')
   rows = []
   batch_size = 25
   for i in range(0, len(all_ids), batch_size):
@@ -106,7 +104,6 @@ def run_live_cycle():
       ['item_id', 'dt']
   )
 
-  # Считаем 6-часовые, 24-часовые и недельные лаги, как при обучении
   g = df.groupby('item_id')
   for col in ['sell_price', 'buy_price']:
     df[f'{col}_lag1'] = g[col].shift(1)
@@ -120,7 +117,6 @@ def run_live_cycle():
     mean_24h = g[col].transform(lambda x: x.rolling(4, min_periods=1).mean())
     df[f'{col}_to_mean24h'] = df[col] / mean_24h
 
-  # Фильтр ложных пиков спроса за последние 24 часа (4 замера по 6ч)
   df['real_buy_base'] = (
       g['buy_price'].transform(lambda x: x.rolling(4, min_periods=1).median()).round(2)
   )
@@ -128,7 +124,6 @@ def run_live_cycle():
       (df['buy_price'] - df['real_buy_base']) / df['real_buy_base'] * 100
   ).round(2)
 
-  # Берём самую свежую строчку по каждому предмету
   latest_df = (
       df.groupby('item_id')
       .tail(1)
@@ -136,88 +131,81 @@ def run_live_cycle():
       .copy()
   )
 
-  # Время по Москве (UTC+3) для удобного чтения в таблице
   msk_tz = timezone(timedelta(hours=3))
   now_msk = datetime.now(msk_tz)
-  target_msk = now_msk + timedelta(hours=horizon_hours)
-
   now_str = now_msk.strftime('%Y-%m-%d %H:%M')
-  target_str = target_msk.strftime('%Y-%m-%d %H:%M')
 
-  # Делаем прогнозы на +6 часов
-  pred_sell_pct = model_sell.predict(latest_df[features])
-  pred_buy_pct = model_buy.predict(latest_df[features])
+  t_6h_str = (now_msk + timedelta(hours=6)).strftime('%Y-%m-%d %H:%M')
+  t_3d_str = (now_msk + timedelta(days=3)).strftime('%Y-%m-%d %H:%M')
+  t_7d_str = (now_msk + timedelta(days=7)).strftime('%Y-%m-%d %H:%M')
 
-  latest_df['pred_sell_next'] = (
-      latest_df['sell_price'] * (1 + pred_sell_pct)
-  ).round(2)
-  latest_df['pred_buy_next'] = (
-      latest_df['buy_price'] * (1 + pred_buy_pct)
-  ).round(2)
-
-  # Ожидаемая прибыль от очищенной 24-часовой базы спроса
-  latest_df['expected_flip_profit'] = (
-      latest_df['pred_sell_next'] * 0.9 - latest_df['real_buy_base']
-  ).round(2)
+  for label in ['6h', '3d', '7d']:
+    p_sell = models[label]['sell'].predict(latest_df[features])
+    p_buy = models[label]['buy'].predict(latest_df[features])
+    latest_df[f'pred_sell_{label}'] = (
+        latest_df['sell_price'] * (1 + p_sell)
+    ).round(2)
+    latest_df[f'pred_buy_{label}'] = (
+        latest_df['buy_price'] * (1 + p_buy)
+    ).round(2)
+    latest_df[f'profit_{label}'] = (
+        latest_df[f'pred_sell_{label}'] * 0.9 - latest_df['real_buy_base']
+    ).round(2)
 
   current_sell_map = dict(zip(latest_df['item_id'], latest_df['sell_price']))
-  current_buy_map = dict(zip(latest_df['item_id'], latest_df['buy_price']))
 
-  # 4. Сверяем старые прогнозы, срок которых уже наступил
   if os.path.exists(JOURNAL_PATH):
     journal = pd.read_csv(JOURNAL_PATH, sep=';', decimal=',')
+    for label in ['6h', '3d', '7d']:
+      act_col = f'actual_sell_{label}'
+      err_col = f'err_sell_{label}_pct'
+      targ_col = f'target_{label}'
+      pred_col = f'pred_sell_{label}'
 
-    mask = (journal['actual_sell'].isna()) & (
-        journal['target_time'] <= now_str
-    )
-    if mask.any():
-      journal.loc[mask, 'actual_sell'] = journal.loc[mask, 'item_id'].map(
-          current_sell_map
-      )
-      journal.loc[mask, 'actual_buy'] = journal.loc[mask, 'item_id'].map(
-          current_buy_map
-      )
-
-      journal.loc[mask, 'err_sell_pct'] = (
-          (
-              (journal.loc[mask, 'pred_sell'] - journal.loc[mask, 'actual_sell'])
-              .abs()
-              / journal.loc[mask, 'actual_sell']
-          )
-          * 100
-      ).round(2)
-
-      journal.loc[mask, 'err_buy_pct'] = (
-          (
-              (journal.loc[mask, 'pred_buy'] - journal.loc[mask, 'actual_buy'])
-              .abs()
-              / journal.loc[mask, 'actual_buy']
-          )
-          * 100
-      ).round(2)
-      print(f'Обновлено реальных цен за прошлые прогнозы: {mask.sum()}')
+      mask = (journal[act_col].isna()) & (journal[targ_col] <= now_str)
+      if mask.any():
+        journal.loc[mask, act_col] = journal.loc[mask, 'item_id'].map(
+            current_sell_map
+        )
+        journal.loc[mask, err_col] = (
+            (
+                (journal.loc[mask, pred_col] - journal.loc[mask, act_col]).abs()
+                / journal.loc[mask, act_col]
+            )
+            * 100
+        ).round(2)
+        print(f'Обновлено реальных цен для горизонта {label}: {mask.sum()}')
   else:
     journal = pd.DataFrame()
 
   new_entries = pd.DataFrame({
       'forecast_time': now_str,
-      'target_time': target_str,
       'item_id': latest_df['item_id'],
       'name': latest_df['name'],
       'sell_now': latest_df['sell_price'],
-      'pred_sell': latest_df['pred_sell_next'],
       'buy_now': latest_df['buy_price'],
       'real_buy_base': latest_df['real_buy_base'],
       'buy_spike_pct': latest_df['buy_spike_pct'],
-      'pred_buy': latest_df['pred_buy_next'],
-      'expected_flip_profit': latest_df['expected_flip_profit'],
-      'actual_sell': None,
-      'actual_buy': None,
-      'err_sell_pct': None,
-      'err_buy_pct': None,
+      'target_6h': t_6h_str,
+      'pred_sell_6h': latest_df['pred_sell_6h'],
+      'pred_buy_6h': latest_df['pred_buy_6h'],
+      'profit_6h': latest_df['profit_6h'],
+      'target_3d': t_3d_str,
+      'pred_sell_3d': latest_df['pred_sell_3d'],
+      'pred_buy_3d': latest_df['pred_buy_3d'],
+      'profit_3d': latest_df['profit_3d'],
+      'target_7d': t_7d_str,
+      'pred_sell_7d': latest_df['pred_sell_7d'],
+      'pred_buy_7d': latest_df['pred_buy_7d'],
+      'profit_7d': latest_df['profit_7d'],
+      'actual_sell_6h': None,
+      'err_sell_6h_pct': None,
+      'actual_sell_3d': None,
+      'err_sell_3d_pct': None,
+      'actual_sell_7d': None,
+      'err_sell_7d_pct': None,
   })
 
-  # Защита от дублей в течение одного часа
   hour_prefix = now_msk.strftime('%Y-%m-%d %H:')
   if not journal.empty:
     journal = journal[
@@ -229,13 +217,11 @@ def run_live_cycle():
       JOURNAL_PATH, index=False, sep=';', decimal=',', encoding='utf-8-sig'
   )
 
-  # Сохраняем красивый Excel-файл
   xlsx_path = os.path.join(BASE_DIR, 'predictions_journal.xlsx')
   with pd.ExcelWriter(xlsx_path, engine='openpyxl') as writer:
-    journal.to_excel(writer, index=False, sheet_name='Прогнозы_6ч')
-    ws = writer.sheets['Прогнозы_6ч']
-
-    ws.freeze_panes = 'A2'
+    journal.to_excel(writer, index=False, sheet_name='Прогнозы_6ч_3д_7д')
+    ws = writer.sheets['Прогнозы_6ч_3д_7д']
+    ws.freeze_panes = 'D2'
     ws.auto_filter.ref = ws.dimensions
 
     for col in ws.columns:
@@ -245,22 +231,16 @@ def run_live_cycle():
       )
       ws.column_dimensions[col[0].column_letter].width = max_len + 4
 
+  print(f'\nГотово! Мультигоризонтные прогнозы ({now_str} МСК) сохранены.')
+  print('\nТоп-5 предметов по ожидаемой прибыли через 3 дня:')
+  top_3d = new_entries.sort_values('profit_3d', ascending=False).head(5)
   print(
-      f'\nГотово! Прогнозы на {target_str} (МСК) сохранены в CSV и'
-      ' predictions_journal.xlsx'
-  )
-  print('\nТоп-5 предметов по ожидаемой чистой прибыли (на следующие 6 часов):')
-  top_profit = new_entries.sort_values(
-      'expected_flip_profit', ascending=False
-  ).head(5)
-  print(
-      top_profit[[
+      top_3d[[
           'name',
-          'buy_now',
           'real_buy_base',
-          'buy_spike_pct',
-          'pred_sell',
-          'expected_flip_profit',
+          'pred_sell_3d',
+          'profit_3d',
+          'profit_7d',
       ]].to_string(index=False)
   )
 
