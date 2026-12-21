@@ -1,4 +1,5 @@
-name: Crossout 6h Tracker
+name: Crossout Market ML Predictor
+
 
 on:
   schedule:
