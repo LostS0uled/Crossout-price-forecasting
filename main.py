@@ -161,6 +161,10 @@ def run_live_cycle():
       err_col = f'err_sell_{label}_pct'
       targ_col = f'target_{label}'
       pred_col = f'pred_sell_{label}'
+      
+      # Приводим колонки к числовому типу, чтобы избежать ошибки pandas при первой записи
+      journal[act_col] = pd.to_numeric(journal[act_col], errors='coerce')
+      journal[err_col] = pd.to_numeric(journal[err_col], errors='coerce')
 
       mask = (journal[act_col].isna()) & (journal[targ_col] <= now_str)
       if mask.any():
