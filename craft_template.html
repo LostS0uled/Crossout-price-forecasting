@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; font-family: 'Inter', 'Segoe UI', Roboto, sans-serif; }
+  body { margin: 0; padding: 6px; background: transparent; color: #f3eaf2; }
+
+  .summary-bar {
+    display: flex; gap: 16px; flex-wrap: wrap;
+    background: linear-gradient(135deg, #171122 0%, #0d0a12 100%);
+    border: 1px solid rgba(204, 102, 172, 0.35); border-radius: 14px;
+    padding: 14px 20px; margin-bottom: 14px; align-items: center; justify-content: space-between;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(204, 102, 172, 0.15);
+  }
+  .metrics-group { display: flex; gap: 32px; flex-wrap: wrap; }
+  .metric { display: flex; flex-direction: column; gap: 3px; }
+  .metric-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: #a896a5; }
+  .metric-val { font-size: 20px; font-weight: 800; color: #ffffff; }
+  .metric-val.profit-pos { color: #4ade80; text-shadow: 0 0 14px rgba(74, 222, 128, 0.25); }
+  .metric-val.profit-neg { color: #f87171; }
+
+  .hint-text { font-size: 12px; color: #a896a5; }
+  .actions-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button.action-btn {
+    padding: 8px 15px; border-radius: 9px; border: 1px solid #e68ac8;
+    background: linear-gradient(135deg, #CC66AC 0%, #933a77 100%);
+    color: #fff; font-size: 12.5px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(204, 102, 172, 0.35);
+    transition: all 0.15s ease;
+  }
+  button.action-btn:hover { transform: translateY(-1px); filter: brightness(1.1); }
+  button.action-btn.secondary {
+    background: #181222; border-color: rgba(204, 102, 172, 0.3); color: #e2d1df; box-shadow: none;
+  }
+  button.action-btn.secondary:hover { background: #231a32; border-color: #CC66AC; color: #fff; }
+
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1fr 410px;
+    gap: 14px;
+    align-items: start;
+  }
+
+  .canvas-wrap {
+    position: relative; width: 100%; height: 675px; overflow: hidden;
+    background-color: #0b0811;
+    background-image:
+      radial-gradient(circle at 30% 45%, rgba(204, 102, 172, 0.10) 0%, transparent 65%),
+      linear-gradient(rgba(204, 102, 172, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(204, 102, 172, 0.05) 1px, transparent 1px);
+    background-size: 100% 100%, 28px 28px, 28px 28px;
+    border: 1px solid rgba(204, 102, 172, 0.35); border-radius: 14px;
+    cursor: grab; user-select: none;
+    box-shadow: inset 0 0 50px rgba(0, 0, 0, 0.75), 0 8px 28px rgba(0, 0, 0, 0.45);
+  }
+  .canvas-wrap:active { cursor: grabbing; }
+
+  .zoom-toolbar {
+    position: absolute; top: 12px; right: 12px; z-index: 20;
+    display: flex; gap: 4px; align-items: center;
+    background: rgba(17, 12, 24, 0.9); backdrop-filter: blur(10px);
+    border: 1px solid rgba(204, 102, 172, 0.35); border-radius: 9px; padding: 5px 7px;
+  }
+  .zoom-btn {
+    background: #1c1428; border: 1px solid rgba(204, 102, 172, 0.25); color: #f3eaf2;
+    border-radius: 6px; padding: 3px 9px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .zoom-btn:hover { background: #291d3b; border-color: #CC66AC; }
+  .zoom-btn.active-layout {
+    background: linear-gradient(135deg, #CC66AC 0%, #933a77 100%);
+    border-color: #e68ac8; color: #fff;
+  }
+  .toolbar-sep { width: 1px; height: 18px; background: rgba(204, 102, 172, 0.25); margin: 0 3px; }
+  .zoom-label { font-size: 11px; color: #c4afc0; min-width: 42px; text-align: center; }
+
+  .canvas-hint {
+    position: absolute; bottom: 12px; left: 14px; z-index: 20;
+    font-size: 11px; color: #b59fb1; background: rgba(15, 11, 21, 0.85);
+    border: 1px solid rgba(204, 102, 172, 0.22); padding: 4px 10px; border-radius: 6px; pointer-events: none;
+  }
+
+  .tree-viewport {
+    position: absolute; top: 0; left: 0; transform-origin: 0 0;
+    padding: 46px 48px 48px 36px; display: inline-block;
+  }
+  svg#lines {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 1; overflow: visible;
+  }
+
+  /* Вертикальная раскладка (Сверху вниз) */
+  .tree-node-wrap {
+    position: relative; z-index: 2;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .children-group {
+    display: flex; flex-direction: row; align-items: flex-start;
+    gap: 14px; margin-top: 34px; padding: 10px;
+    border-radius: 12px;
+    background: rgba(24, 17, 34, 0.55);
+    backdrop-filter: blur(6px);
+    border: 1px dashed rgba(204, 102, 172, 0.35);
+  }
+  .children-group.root-children { background: transparent; border: none; padding: 0; }
+
+  /* Горизонтальная раскладка (Слева направо — компактная по ширине!) */
+  .tree-viewport.horizontal .tree-node-wrap {
+    flex-direction: row;
+    align-items: center;
+  }
+  .tree-viewport.horizontal .children-group {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 0;
+    margin-left: 44px;
+    padding: 8px 10px;
+  }
+  .tree-viewport.horizontal .children-group.root-children {
+    background: transparent;
+    border: none;
+    padding: 0;
+  }
+
+  /* Компактная горизонтальная мини-карточка (иконка слева, инфо справа) */
+  .node-card {
+    width: 222px;
+    background: linear-gradient(180deg, #1b1426 0%, #110c18 100%);
+    border: 1.5px solid rgba(204, 102, 172, 0.28); border-radius: 11px;
+    padding: 8px 10px;
+    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.6);
+    display: flex; flex-direction: row; align-items: center; gap: 10px;
+    text-align: left;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+  .node-card.clickable { cursor: pointer; }
+  .node-card.clickable:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px rgba(204, 102, 172, 0.25);
+  }
+  .node-card.crafting {
+    background: linear-gradient(180deg, #241934 0%, #150f20 100%);
+    box-shadow: 0 0 18px rgba(204, 102, 172, 0.25);
+  }
+
+  .node-img-wrap {
+    position: relative; width: 48px; height: 48px; flex-shrink: 0;
+    background: radial-gradient(circle, #181122 0%, #09070c 100%);
+    border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  }
+  .node-img-wrap img { max-width: 40px; max-height: 40px; object-fit: contain; }
+  .qty-badge {
+    position: absolute; bottom: -4px; right: -5px;
+    background: linear-gradient(135deg, #CC66AC 0%, #9b4282 100%);
+    color: #fff; font-size: 10px; font-weight: 700;
+    padding: 1px 5px; border-radius: 5px; border: 1.5px solid #09070c;
+  }
+  .wp-badge {
+    position: absolute; top: -5px; left: -5px;
+    background: #b45309; color: #fff; font-size: 8.5px; font-weight: 700;
+    padding: 1px 4px; border-radius: 4px;
+  }
+  .craft-tag {
+    position: absolute; top: -5px; right: -5px;
+    background: #CC66AC; color: #fff; font-size: 8.5px; font-weight: 700;
+    padding: 1px 4px; border-radius: 4px;
+  }
+
+  .node-body {
+    flex: 1; min-width: 0;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .node-title {
+    font-size: 11.5px; font-weight: 600; line-height: 1.2; color: #f7eff6;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .node-cost { font-size: 13.5px; font-weight: 800; color: #e889ca; line-height: 1.15; }
+  .node-sub { font-size: 9.5px; color: #a896a5; }
+
+  button.ticket-btn {
+    width: 100%; margin-top: 3px; font-size: 10px; padding: 3px 6px; border-radius: 5px;
+    border: 1px solid rgba(204, 102, 172, 0.3); background: #161020; color: #dfd0dc; cursor: pointer;
+    text-align: center;
+  }
+  button.ticket-btn:hover { background: #231932; border-color: #CC66AC; }
+  button.ticket-btn.active-ticket {
+    background: linear-gradient(135deg, #CC66AC 0%, #933a77 100%);
+    color: #fff; border-color: #e68ac8; font-weight: 600;
+  }
+
+  .sidebar-panel {
+    background: linear-gradient(180deg, #171122 0%, #0d0a12 100%);
+    border: 1px solid rgba(204, 102, 172, 0.35); border-radius: 14px;
+    padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  }
+  .panel-title {
+    font-size: 14px; font-weight: 700; color: #f7eff6;
+    border-bottom: 1px solid rgba(204, 102, 172, 0.22); padding-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .res-list {
+    display: flex; flex-direction: column; gap: 8px; max-height: 450px; overflow-y: auto; padding-right: 3px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(204, 102, 172, 0.5) #0b0811;
+  }
+  .res-list::-webkit-scrollbar { width: 6px; }
+  .res-list::-webkit-scrollbar-track { background: #0b0811; border-radius: 6px; }
+  .res-list::-webkit-scrollbar-thumb { background: rgba(204, 102, 172, 0.45); border-radius: 6px; }
+  .res-list::-webkit-scrollbar-thumb:hover { background: #CC66AC; }
+
+  .res-row {
+    display: flex; flex-direction: column;
+    background: #0b0811; border: 1px solid rgba(204, 102, 172, 0.2); border-radius: 10px;
+    padding: 8px 10px; gap: 6px;
+  }
+  .res-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .res-left { display: flex; align-items: center; gap: 8px; }
+  .res-icon {
+    width: 32px; height: 32px; object-fit: contain; background: #161020;
+    border-radius: 7px; padding: 3px; border: 1px solid rgba(204, 102, 172, 0.2);
+  }
+  .res-info { display: flex; flex-direction: column; }
+  .res-name { font-size: 12px; font-weight: 600; color: #f3eaf2; }
+  .res-unit { font-size: 10px; color: #a896a5; }
+  .res-right { text-align: right; }
+  .res-qty { font-size: 12px; font-weight: 700; color: #4ade80; }
+  .res-sum { font-size: 12.5px; color: #e889ca; font-weight: 800; }
+
+  .res-stock-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    border-top: 1px solid rgba(204, 102, 172, 0.14); padding-top: 6px; font-size: 11px; color: #a896a5; gap: 6px;
+  }
+  .stock-input-wrap { display: flex; align-items: center; gap: 4px; }
+  input.stock-input {
+    width: 64px; background: #161020; border: 1px solid rgba(204, 102, 172, 0.35); border-radius: 5px;
+    color: #ffffff; font-size: 11px; padding: 3px 6px; text-align: right;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  input.stock-input::-webkit-outer-spin-button,
+  input.stock-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  input.stock-input:focus { outline: none; border-color: #CC66AC; box-shadow: 0 0 6px rgba(204, 102, 172, 0.4); }
+  .buy-lot-tag { font-size: 10.5px; color: #f0abfc; font-weight: 600; text-align: right; }
+  .buy-lot-tag.zero { color: #4ade80; }
+
+  .lot-mode-group { display: flex; gap: 3px; }
+  button.lot-mode-btn {
+    background: #161020; border: 1px solid rgba(204, 102, 172, 0.25); color: #a896a5;
+    border-radius: 5px; padding: 2px 6px; font-size: 10px; cursor: pointer;
+  }
+  button.lot-mode-btn:hover { border-color: #CC66AC; color: #ffffff; }
+  button.lot-mode-btn.active {
+    background: linear-gradient(135deg, #CC66AC 0%, #933a77 100%);
+    border-color: #e68ac8; color: #fff; font-weight: 700;
+  }
+
+  .panel-footer {
+    border-top: 1px solid rgba(204, 102, 172, 0.22); padding-top: 8px; margin-top: 2px;
+    display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+  }
+  .footer-line { display: flex; justify-content: space-between; color: #dfd0dc; }
+  .footer-line strong { color: #ffffff; }
+</style>
+</head>
+<body>
+
+<div class="summary-bar">
+  <div class="metrics-group" id="summary"></div>
+  <div class="actions-group">
+    <span class="hint-text">💡 Клик по карточке — скрафтить</span>
+    <button class="action-btn" onclick="applyAutoOptimal()">⚡ Авто-минимум</button>
+    <button class="action-btn secondary" onclick="resetTree()">↺ Свернуть ветки</button>
+  </div>
+</div>
+
+<div class="main-grid">
+  <div class="canvas-wrap" id="canvas">
+    <div class="zoom-toolbar" onmousedown="event.stopPropagation()">
+      <button class="zoom-btn active-layout" id="btn-horiz" onclick="setLayoutMode('horizontal')" title="Схема слева направо">➡ Вправо</button>
+      <button class="zoom-btn" id="btn-vert" onclick="setLayoutMode('vertical')" title="Схема сверху вниз">⬇ Вниз</button>
+      <div class="toolbar-sep"></div>
+      <button class="zoom-btn" onclick="changeZoom(-0.15)" title="Отдалить">−</button>
+      <span class="zoom-label" id="zoom-pct">100%</span>
+      <button class="zoom-btn" onclick="changeZoom(0.15)" title="Приблизить">+</button>
+      <button class="zoom-btn" onclick="setZoom100()" title="Читаемый масштаб 100%">100%</button>
+      <button class="zoom-btn" onclick="focusOnRootCard(false)" title="Навести на целевой предмет">К цели</button>
+    </div>
+    <div class="canvas-hint">🖱️ Зажмите ЛКМ для перемещения по схеме • Колёсико мыши — масштаб</div>
+    <div class="tree-viewport horizontal" id="viewport">
+      <svg id="lines">
+        <defs>
+          <linearGradient id="edgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#CC66AC" stop-opacity="0.95" />
+            <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0.75" />
+          </linearGradient>
+        </defs>
+      </svg>
+      <div id="tree-root-container"></div>
+    </div>
+  </div>
+
+  <div class="sidebar-panel">
+    <div class="panel-title">
+      <span>📦 Ресурсы и склад</span>
+      <span id="res-total-badge" style="color:#e889ca; font-size:13.5px; font-weight:800;">0.00 мон.</span>
+    </div>
+    <div class="res-list" id="res-list"></div>
+    <div class="panel-footer" id="panel-footer"></div>
+  </div>
+</div>
+
+<script>
+const DATA = __PAYLOAD_JSON__;
+const RES_SET = new Set(DATA.resourceIds.map(String));
+const SVG_NS = "http://" + "www.w3.org/2000/svg";
+
+const craftState = {};
+const ticketState = {};
+const stockState = {};
+const lotPrefState = {};
+
+let layoutMode = "horizontal"; // 'horizontal' | 'vertical'
+let camScale = 1.0;
+let camX = 0;
+let camY = 0;
+let isDragging = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let movedDuringDrag = false;
+
+function setLayoutMode(mode) {
+  layoutMode = mode;
+  const viewport = document.getElementById("viewport");
+  const btnH = document.getElementById("btn-horiz");
+  const btnV = document.getElementById("btn-vert");
+
+  if (mode === "horizontal") {
+    viewport.classList.add("horizontal");
+    btnH.classList.add("active-layout");
+    btnV.classList.remove("active-layout");
+  } else {
+    viewport.classList.remove("horizontal");
+    btnV.classList.add("active-layout");
+    btnH.classList.remove("active-layout");
+  }
+  render(true);
+}
+
+function updateCameraTransform() {
+  const viewport = document.getElementById("viewport");
+  viewport.style.transform = `translate(${camX}px, ${camY}px) scale(${camScale})`;
+  document.getElementById("zoom-pct").textContent = Math.round(camScale * 100) + "%";
+}
+
+function getOffsetInViewport(el, viewport) {
+  let x = 0;
+  let y = 0;
+  let cur = el;
+  while (cur && cur !== viewport) {
+    x += cur.offsetLeft;
+    y += cur.offsetTop;
+    cur = cur.offsetParent;
+  }
+  return { x, y, width: el.offsetWidth, height: el.offsetHeight };
+}
+
+function focusOnRootCard(keepReadable = true) {
+  const canvas = document.getElementById("canvas");
+  const viewport = document.getElementById("viewport");
+  const rootCard = document.getElementById("card_root");
+
+  const natW = viewport.offsetWidth;
+  const natH = viewport.offsetHeight;
+  const boxW = canvas.clientWidth;
+  const boxH = canvas.clientHeight;
+
+  let targetScale = Math.min(1.0, (boxW - 32) / natW, (boxH - 32) / natH);
+  targetScale = keepReadable ? Math.max(0.85, targetScale) : Math.max(0.5, targetScale);
+  camScale = targetScale;
+
+  if (rootCard) {
+    const pos = getOffsetInViewport(rootCard, viewport);
+    if (layoutMode === "horizontal") {
+      camX = 24;
+      const rootCenterY = pos.y + pos.height / 2;
+      camY = Math.max(24, (boxH / 2) - rootCenterY * camScale);
+    } else {
+      const rootCenterX = pos.x + pos.width / 2;
+      camX = (boxW / 2) - rootCenterX * camScale;
+      camY = 24;
+    }
+  } else {
+    camX = 24;
+    camY = 24;
+  }
+  updateCameraTransform();
+}
+
+function setZoom100() {
+  const canvas = document.getElementById("canvas");
+  const viewport = document.getElementById("viewport");
+  const rootCard = document.getElementById("card_root");
+  camScale = 1.0;
+
+  if (rootCard) {
+    const pos = getOffsetInViewport(rootCard, viewport);
+    if (layoutMode === "horizontal") {
+      camX = 24;
+      camY = Math.max(24, (canvas.clientHeight / 2) - (pos.y + pos.height / 2));
+    } else {
+      camX = (canvas.clientWidth / 2) - (pos.x + pos.width / 2);
+      camY = 24;
+    }
+  } else {
+    camX = 24;
+    camY = 24;
+  }
+  updateCameraTransform();
+}
+
+function changeZoom(delta) {
+  const canvas = document.getElementById("canvas");
+  const oldScale = camScale;
+  const newScale = Math.min(1.5, Math.max(0.4, oldScale + delta));
+  const cx = canvas.clientWidth / 2;
+  const cy = canvas.clientHeight / 2;
+  camX = cx - (cx - camX) * (newScale / oldScale);
+  camY = cy - (cy - camY) * (newScale / oldScale);
+  camScale = newScale;
+  updateCameraTransform();
+}
+
+(function initPanZoom() {
+  const canvas = document.getElementById("canvas");
+
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    isDragging = true;
+    movedDuringDrag = false;
+    dragStartX = e.clientX - camX;
+    dragStartY = e.clientY - camY;
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!isDragging) return;
+    const nx = e.clientX - dragStartX;
+    const ny = e.clientY - dragStartY;
+    if (Math.abs(nx - camX) > 3 || Math.abs(ny - camY) > 3) {
+      movedDuringDrag = true;
+    }
+    camX = nx;
+    camY = ny;
+    updateCameraTransform();
+  });
+
+  window.addEventListener("mouseup", () => {
+    isDragging = false;
+  });
+
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const oldScale = camScale;
+    const factor = e.deltaY < 0 ? 1.1 : 0.9;
+    const newScale = Math.min(1.5, Math.max(0.4, oldScale * factor));
+    camX = mx - (mx - camX) * (newScale / oldScale);
+    camY = my - (my - camY) * (newScale / oldScale);
+    camScale = newScale;
+    updateCameraTransform();
+  }, { passive: false });
+})();
+
+function isResource(itemId) {
+  const idStr = String(itemId);
+  const meta = DATA.items[idStr];
+  return RES_SET.has(idStr) || (meta && (meta.rarity_id === 0 || meta.category_id === 8));
+}
+
+function getItemMeta(itemId) {
+  return DATA.items[String(itemId)] || {
+    name: "Базовая деталь #" + itemId,
+    rarity_id: 1,
+    craftable: 0,
+    real_buy_base: 0,
+    real_sell_base: 0,
+    requires_workpiece: 0,
+    result_amount: 1
+  };
+}
+
+function canBeCrafted(itemId) {
+  const idStr = String(itemId);
+  if (isResource(itemId)) return false;
+  const hasRecipe = !!(DATA.recipes[idStr] && DATA.recipes[idStr].length > 0);
+  if (!hasRecipe) return false;
+  const meta = getItemMeta(itemId);
+  return Number(meta.craftable || 0) === 1 || Number(meta.requires_workpiece || 0) === 1;
+}
+
+function getImgUrl(itemId) {
+  return "https://crossoutcore.ru" + "/images/items/" + itemId + ".webp";
+}
+
+function handleImgError(img, itemId) {
+  if (!img.dataset.triedAlt) {
+    img.dataset.triedAlt = "1";
+    img.src = "https://crossoutcore.ru" + "/images/" + itemId + ".webp";
+  } else {
+    img.style.opacity = "0.2";
+  }
+}
+
+function initDefaults(itemId, path, isRoot) {
+  const idStr = String(itemId);
+  if (!canBeCrafted(itemId)) return;
+
+  if (isRoot) {
+    craftState[path] = true;
+    ticketState[path] = (DATA.defaultTicket === "root_free" || DATA.defaultTicket === "all_free");
+  } else {
+    craftState[path] = false;
+    ticketState[path] = (DATA.defaultTicket === "all_free");
+  }
+
+  (DATA.recipes[idStr] || []).forEach((ing, idx) => {
+    if (!isResource(ing.item_id)) {
+      initDefaults(ing.item_id, path + "_" + ing.item_id + "_" + idx, false);
+    }
+  });
+}
+
+function getMarketUnit(itemId) {
+  const it = getItemMeta(itemId);
+  return DATA.priceMode === "buy" ? (it.real_buy_base || 0) : (it.real_sell_base || 0);
+}
+
+function setLotPref(resKey, mode) {
+  lotPrefState[resKey] = mode;
+  render(false);
+}
+
+function optimizeResourcePurchase(meta, deficit, prefMode = "auto") {
+  if (deficit <= 0) {
+    return { cost: 0, label: "✓ Хватает со склада", isZero: true };
+  }
+
+  const sSize = meta.small_size || 100;
+  const lSize = meta.large_size || 1000;
+  const sPrice = DATA.priceMode === "buy"
+    ? (meta.small_buy || (meta.real_buy_base * sSize))
+    : (meta.small_sell || (meta.real_sell_base * sSize));
+  const lPrice = DATA.priceMode === "buy"
+    ? (meta.large_buy || (meta.real_buy_base * lSize))
+    : (meta.large_sell || (meta.real_sell_base * lSize));
+
+  if (prefMode === "small") {
+    const sCount = Math.ceil(deficit / sSize);
+    return {
+      cost: sCount * sPrice,
+      label: `Купить: ${sCount}×${sSize} (нехв. ${deficit})`,
+      isZero: false
+    };
+  }
+
+  if (prefMode === "large") {
+    const lCount = Math.ceil(deficit / lSize);
+    return {
+      cost: lCount * lPrice,
+      label: `Купить: ${lCount}×${lSize} (нехв. ${deficit})`,
+      isZero: false
+    };
+  }
+
+  const maxLarge = Math.ceil(deficit / lSize);
+  let bestCost = Infinity;
+  let bestL = 0;
+  let bestS = 0;
+
+  for (let lCount = 0; lCount <= maxLarge; lCount++) {
+    const rem = Math.max(0, deficit - lCount * lSize);
+    const sCount = rem > 0 ? Math.ceil(rem / sSize) : 0;
+    if (lCount + sCount > 20) continue;
+
+    const totalCost = lCount * lPrice + sCount * sPrice;
+    if (totalCost < bestCost) {
+      bestCost = totalCost;
+      bestL = lCount;
+      bestS = sCount;
+    }
+  }
+
+  if (bestCost === Infinity) {
+    bestL = maxLarge;
+    bestS = 0;
+    bestCost = bestL * lPrice;
+  }
+
+  const parts = [];
+  if (bestL > 0) parts.push(`${bestL}×${lSize}`);
+  if (bestS > 0) parts.push(`${bestS}×${sSize}`);
+
+  return {
+    cost: bestCost,
+    label: `Купить: ${parts.join(" + ")} (нехв. ${deficit})`,
+    isZero: false
+  };
+}
+
+function calcNodeTotal(itemId, qty, path, isRoot) {
+  const idStr = String(itemId);
+  const hasRecipe = canBeCrafted(itemId);
+  const isCrafting = isRoot || !!craftState[path];
+
+  if (!hasRecipe || !isCrafting) {
+    return getMarketUnit(itemId) * qty;
+  }
+
+  const meta = getItemMeta(itemId);
+  const rarity = String(meta.rarity_id || 0);
+  const fee = ticketState[path] ? 0 : (DATA.fees[rarity] || 0);
+  const resAmt = Math.max(1, meta.result_amount || 1);
+
+  let batchSum = fee;
+  (DATA.recipes[idStr] || []).forEach((ing, idx) => {
+    batchSum += calcNodeTotal(ing.item_id, ing.qty, path + "_" + ing.item_id + "_" + idx, false);
+  });
+
+  const unitCraftCost = batchSum / resAmt;
+  return unitCraftCost * qty;
+}
+
+function solveOptimal(itemId, path, isRoot) {
+  const idStr = String(itemId);
+  const hasRecipe = canBeCrafted(itemId);
+  const buyUnit = getMarketUnit(itemId);
+
+  if (!hasRecipe || isResource(itemId)) return buyUnit;
+
+  const meta = getItemMeta(itemId);
+  const rarity = String(meta.rarity_id || 0);
+  const useTicket = (DATA.defaultTicket === "all_free") || (DATA.defaultTicket === "root_free" && isRoot);
+  ticketState[path] = useTicket;
+  const fee = useTicket ? 0 : (DATA.fees[rarity] || 0);
+  const resAmt = Math.max(1, meta.result_amount || 1);
+
+  let batchSum = fee;
+  (DATA.recipes[idStr] || []).forEach((ing, idx) => {
+    const childUnit = solveOptimal(ing.item_id, path + "_" + ing.item_id + "_" + idx, false);
+    batchSum += childUnit * ing.qty;
+  });
+
+  const craftUnit = batchSum / resAmt;
+  if (isRoot || buyUnit <= 0 || craftUnit < buyUnit) {
+    craftState[path] = true;
+    return craftUnit;
+  } else {
+    craftState[path] = false;
+    return buyUnit;
+  }
+}
+
+function applyAutoOptimal() {
+  solveOptimal(DATA.rootId, "root", true);
+  render(true);
+}
+
+function resetTree() {
+  initDefaults(DATA.rootId, "root", true);
+  render(true);
+}
+
+function drawLines(edges) {
+  const viewport = document.getElementById("viewport");
+  const svg = document.getElementById("lines");
+  const defs = svg.querySelector("defs");
+
+  svg.setAttribute("width", viewport.offsetWidth);
+  svg.setAttribute("height", viewport.offsetHeight);
+  svg.innerHTML = "";
+  if (defs) svg.appendChild(defs);
+
+  edges.forEach(e => {
+    const elFrom = document.getElementById("card_" + e.from);
+    const elTo = document.getElementById("card_" + e.to);
+    if (!elFrom || !elTo) return;
+
+    const p1 = getOffsetInViewport(elFrom, viewport);
+    const p2 = getOffsetInViewport(elTo, viewport);
+
+    let d = "";
+    if (layoutMode === "horizontal") {
+      const x1 = p1.x + p1.width;
+      const y1 = p1.y + p1.height / 2;
+      const x2 = p2.x;
+      const y2 = p2.y + p2.height / 2;
+      const midX = (x1 + x2) / 2;
+      d = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+    } else {
+      const x1 = p1.x + p1.width / 2;
+      const y1 = p1.y + p1.height;
+      const x2 = p2.x + p2.width / 2;
+      const y2 = p2.y;
+      const midY = (y1 + y2) / 2;
+      d = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+    }
+
+    const pathEl = document.createElementNS(SVG_NS, "path");
+    pathEl.setAttribute("d", d);
+    pathEl.setAttribute("fill", "none");
+    pathEl.setAttribute("stroke", "url(#edgeGrad)");
+    pathEl.setAttribute("stroke-width", "2.2");
+    svg.appendChild(pathEl);
+  });
+}
+
+function render(recenter = false) {
+  const edges = [];
+  const resAgg = {};
+  let totalFees = 0;
+  let boughtPartsCost = 0;
+
+  function buildSubtreeDom(itemId, qty, path, parentPath, isRoot) {
+    const idStr = String(itemId);
+    const meta = getItemMeta(itemId);
+    const hasRecipe = canBeCrafted(itemId);
+    const isCrafting = isRoot || !!craftState[path];
+    const totalCost = calcNodeTotal(itemId, qty, path, isRoot);
+
+    const wrap = document.createElement("div");
+    wrap.className = "tree-node-wrap";
+
+    const rColor = DATA.colors[String(meta.rarity_id)] || "#CC66AC";
+    const baseFee = DATA.fees[String(meta.rarity_id)] || 0;
+    const imgUrl = getImgUrl(itemId);
+
+    const card = document.createElement("div");
+    card.id = "card_" + path;
+    const isClickable = hasRecipe && !isRoot;
+    card.className = "node-card" + (isCrafting ? " crafting" : "") + (isClickable ? " clickable" : "");
+    card.style.borderColor = isCrafting ? rColor : "rgba(204, 102, 172, 0.25)";
+
+    if (isClickable) {
+      card.title = isCrafting ? `${meta.name} — нажмите, чтобы купить готовым` : `${meta.name} — нажмите, чтобы скрафтить и открыть состав`;
+      card.onclick = () => {
+        if (!movedDuringDrag) toggleCraft(path);
+      };
+    } else {
+      card.title = meta.name;
+    }
+
+    let ticketHtml = "";
+    if (hasRecipe && isCrafting && baseFee > 0) {
+      const hasT = !!ticketState[path];
+      ticketHtml = `<button class="ticket-btn ${hasT ? 'active-ticket' : ''}" onclick="event.stopPropagation(); toggleTicket('${path}')">
+        ${hasT ? '🎟️ Билет (0 мон.)' : '💰 Станок (' + baseFee + ' мон.)'}
+      </button>`;
+    }
+
+    const wpBadge = meta.requires_workpiece ? `<span class="wp-badge" title="Требуется заготовка">📜</span>` : "";
+    const craftTag = (isClickable && !isCrafting) ? `<span class="craft-tag" title="Можно скрафтить">🔨</span>` : "";
+    const unitMarket = getMarketUnit(itemId);
+
+    let subLabel = "";
+    if (isCrafting) {
+      subLabel = meta.result_amount > 1 ? `Крафт (×${meta.result_amount})` : "Крафт по частям";
+    } else if (unitMarket > 0) {
+      subLabel = `Покупка: ${unitMarket.toFixed(2)}/шт`;
+    } else {
+      subLabel = "Базовая деталь";
+    }
+
+    card.innerHTML = `
+      <div class="node-img-wrap" style="border: 1px solid ${rColor}66">
+        ${wpBadge}
+        ${craftTag}
+        <img src="${imgUrl}" alt="${meta.name}" onerror="handleImgError(this, '${itemId}')" />
+        <span class="qty-badge">×${qty}</span>
+      </div>
+      <div class="node-body">
+        <div class="node-title">${meta.name}</div>
+        <div class="node-cost">${totalCost.toFixed(2)} мон.</div>
+        <div class="node-sub">${subLabel}</div>
+        ${ticketHtml}
+      </div>
+    `;
+    wrap.appendChild(card);
+
+    if (parentPath) {
+      edges.push({ from: parentPath, to: path });
+    }
+
+    if (hasRecipe && isCrafting) {
+      const rarity = String(meta.rarity_id || 0);
+      const fee = ticketState[path] ? 0 : (DATA.fees[rarity] || 0);
+      const resAmt = Math.max(1, meta.result_amount || 1);
+      const craftRuns = qty / resAmt;
+      totalFees += fee * craftRuns;
+
+      const partChildren = [];
+      (DATA.recipes[idStr] || []).forEach((ing, idx) => {
+        const ingIdStr = String(ing.item_id);
+        const ingTotalQty = ing.qty * craftRuns;
+        if (isResource(ing.item_id)) {
+          const rMeta = getItemMeta(ing.item_id);
+          const resKey = rMeta.name;
+          if (!resAgg[resKey]) {
+            resAgg[resKey] = {
+              itemId: ingIdStr,
+              name: rMeta.name,
+              meta: rMeta,
+              qty: 0
+            };
+          }
+          resAgg[resKey].qty += ingTotalQty;
+        } else {
+          partChildren.push({ ing, idx, ingTotalQty });
+        }
+      });
+
+      if (partChildren.length > 0) {
+        const childrenRow = document.createElement("div");
+        childrenRow.className = "children-group" + (isRoot ? " root-children" : "");
+        partChildren.forEach(({ ing, idx, ingTotalQty }) => {
+          const childEl = buildSubtreeDom(
+            ing.item_id,
+            ingTotalQty,
+            path + "_" + ing.item_id + "_" + idx,
+            path,
+            false
+          );
+          childrenRow.appendChild(childEl);
+        });
+        wrap.appendChild(childrenRow);
+      }
+    } else {
+      boughtPartsCost += totalCost;
+    }
+
+    return wrap;
+  }
+
+  const rootContainer = document.getElementById("tree-root-container");
+  rootContainer.innerHTML = "";
+  const rootTreeEl = buildSubtreeDom(DATA.rootId, 1, "root", null, true);
+  rootContainer.appendChild(rootTreeEl);
+
+  const resListEl = document.getElementById("res-list");
+  resListEl.innerHTML = "";
+  let totalResToBuyCost = 0;
+
+  const sortedResKeys = Object.keys(resAgg).sort((a, b) => resAgg[b].qty - resAgg[a].qty);
+  sortedResKeys.forEach(resKey => {
+    const item = resAgg[resKey];
+    const rMeta = item.meta;
+    const needQty = Math.ceil(item.qty);
+    const inStock = Math.max(0, Number(stockState[resKey] || 0));
+    const deficit = Math.max(0, needQty - inStock);
+
+    const sSz = rMeta.small_size || 100;
+    const lSz = rMeta.large_size || 1000;
+    const sPr = DATA.priceMode === "buy" ? (rMeta.small_buy || 0) : (rMeta.small_sell || 0);
+    const lPr = DATA.priceMode === "buy" ? (rMeta.large_buy || 0) : (rMeta.large_sell || 0);
+
+    const allowLarge = deficit > sSz;
+    let prefMode = lotPrefState[resKey] || "auto";
+    if (!allowLarge && prefMode === "large") {
+      prefMode = "small";
+      lotPrefState[resKey] = "small";
+    }
+
+    const opt = optimizeResourcePurchase(rMeta, deficit, prefMode);
+    totalResToBuyCost += opt.cost;
+
+    const lotButtonsHtml = allowLarge
+      ? `<div class="lot-mode-group">
+           <button class="lot-mode-btn ${prefMode === 'auto' ? 'active' : ''}" onclick="setLotPref('${resKey}', 'auto')">Авто</button>
+           <button class="lot-mode-btn ${prefMode === 'small' ? 'active' : ''}" onclick="setLotPref('${resKey}', 'small')">×${sSz}</button>
+           <button class="lot-mode-btn ${prefMode === 'large' ? 'active' : ''}" onclick="setLotPref('${resKey}', 'large')">×${lSz}</button>
+         </div>`
+      : `<div class="lot-mode-group">
+           <button class="lot-mode-btn active" title="Требуется не больше одного малого лота">×${sSz}</button>
+         </div>`;
+
+    const row = document.createElement("div");
+    row.className = "res-row";
+    row.innerHTML = `
+      <div class="res-top">
+        <div class="res-left">
+          <img class="res-icon" src="${getImgUrl(item.itemId)}" alt="${item.name}" onerror="handleImgError(this, '${item.itemId}')" />
+          <div class="res-info">
+            <span class="res-name">${item.name}</span>
+            <span class="res-unit">×${sSz}: ${sPr.toFixed(2)} • ×${lSz}: ${lPr.toFixed(2)} мон.</span>
+          </div>
+        </div>
+        <div class="res-right">
+          <div class="res-qty">Нужно: ×${needQty}</div>
+          <div class="res-sum">${opt.cost.toFixed(2)} мон.</div>
+        </div>
+      </div>
+      <div class="res-stock-bar">
+        <div class="stock-input-wrap">
+          <span>Склад:</span>
+          <input class="stock-input" type="text" inputmode="numeric" value="${inStock}"
+            onchange="updateStock('${resKey}', this.value)"
+            onkeyup="if(event.key==='Enter') updateStock('${resKey}', this.value)" />
+        </div>
+        ${lotButtonsHtml}
+      </div>
+      <div style="display:flex; justify-content:flex-end;">
+        <span class="buy-lot-tag ${opt.isZero ? 'zero' : ''}">${opt.label}</span>
+      </div>
+    `;
+    resListEl.appendChild(row);
+  });
+
+  document.getElementById("res-total-badge").textContent = totalResToBuyCost.toFixed(2) + " мон.";
+
+  const grandTotal = boughtPartsCost + totalResToBuyCost + totalFees;
+
+  const rootCostEl = document.querySelector("#card_root .node-cost");
+  if (rootCostEl) {
+    rootCostEl.textContent = grandTotal.toFixed(2) + " мон.";
+  }
+
+  document.getElementById("panel-footer").innerHTML = `
+    <div class="footer-line"><span>Покупные детали:</span><strong>${boughtPartsCost.toFixed(2)} мон.</strong></div>
+    <div class="footer-line"><span>Докупка ресурсов (лотами):</span><strong>${totalResToBuyCost.toFixed(2)} мон.</strong></div>
+    <div class="footer-line"><span>Аренда станков:</span><strong>${totalFees.toFixed(2)} мон.</strong></div>
+    <div class="footer-line" style="border-top:1px solid rgba(204, 102, 172, 0.25); padding-top:6px; margin-top:4px; font-size:13.5px;">
+      <span>Итого затраты на крафт:</span><strong style="color:#e889ca;">${grandTotal.toFixed(2)} мон.</strong>
+    </div>
+  `;
+
+  const rootMeta = getItemMeta(DATA.rootId);
+  const rootSell = rootMeta.real_sell_base || 0;
+  const finalSell = DATA.applyTax ? (rootSell * 0.9) : rootSell;
+  const sellTitle = DATA.applyTax ? "Продажа по предложению (−10%)" : "Продажа по предложению (без налога)";
+  const profit = finalSell - grandTotal;
+  const roi = grandTotal > 0 ? (profit / grandTotal * 100) : 0;
+
+  document.getElementById("summary").innerHTML = `
+    <div class="metric">
+      <span class="metric-label">Итого затраты на крафт</span>
+      <span class="metric-val">${grandTotal.toFixed(2)} мон.</span>
+    </div>
+    <div class="metric">
+      <span class="metric-label">${sellTitle}</span>
+      <span class="metric-val">${finalSell.toFixed(2)} мон.</span>
+    </div>
+    <div class="metric">
+      <span class="metric-label">Ожидаемая прибыль</span>
+      <span class="metric-val ${profit >= 0 ? 'profit-pos' : 'profit-neg'}">
+        ${profit >= 0 ? '+' : ''}${profit.toFixed(2)} мон. (${roi >= 0 ? '+' : ''}${roi.toFixed(1)}%)
+      </span>
+    </div>
+  `;
+
+  requestAnimationFrame(() => {
+    drawLines(edges);
+    if (recenter) focusOnRootCard(true);
+  });
+}
+
+function updateStock(resKey, val) {
+  const cleaned = String(val).replace(/\D+/g, "");
+  stockState[resKey] = Math.max(0, parseInt(cleaned, 10) || 0);
+  render(false);
+}
+
+function toggleCraft(path) {
+  craftState[path] = !craftState[path];
+  render(false);
+}
+
+function toggleTicket(path) {
+  ticketState[path] = !ticketState[path];
+  render(false);
+}
+
+initDefaults(DATA.rootId, "root", true);
+render(true);
+</script>
+</body>
+</html>
